@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pattam Fight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+Thambi+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#7ec8e3;font-family:"Baloo Thambi 2",system-ui,sans-serif;color:#fff}
+canvas{display:block;cursor:crosshair}
+[hidden]{display:none!important}
+#panel{position:fixed;top:14px;left:14px;width:min(330px,calc(100% - 28px));background:#0b2a3ae6;border:1px solid #ffffff22;border-radius:16px;padding:14px 16px;font-size:15px}
+#panel h2{margin:0 0 6px;font-size:18px;font-weight:800}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button{font:800 16px "Baloo Thambi 2",sans-serif;padding:8px 14px;min-height:44px;border-radius:10px;border:0;cursor:pointer;background:#ffc93c;color:#0b2a3a}
+button.sec{background:#ffffff1f;color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;font-weight:600;margin:4px 0}
+input[type=range]{flex:1;accent-color:#ffc93c}
+#status{font-size:14px;opacity:.9}
+#live{font:600 13px ui-monospace,Menlo,monospace;opacity:.75;margin-top:4px}
+.small{font-size:13px;opacity:.8;margin:6px 0 0}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="panel">
+  <h2>Controller</h2>
+  <div class="row">
+    <button id="bConnect" type="button">Connect gyro</button>
+    <button id="bCenter" class="sec" type="button">Set centre (C)</button>
+  </div>
+  <div id="status">Not connected. The mouse works too.</div>
+  <div id="live">roll – · pitch –</div>
+  <label for="sens">Tilt range <input type="range" id="sens" min="10" max="40" value="15"><span id="sensV">15°</span></label>
+  <label><input type="checkbox" id="invX"> Invert left/right</label>
+  <label><input type="checkbox" id="invY"> Invert up/down</label>
+  <div class="row"><button id="bMute" class="sec" type="button">Sound: on (M)</button></div>
+  <p class="small">Tilt to fly your kite. Swoop across other kites' strings to cut them. Kites with a <b style="color:#ff6b6b">red glow</b> are coming for <i>your</i> string. Cut them first!</p>
+</div>
+
+<script>
+{
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,DPR=1,S=1,bg=null;
+
+// ---------- sound: only the start jingle and the cut sound ----------
+const sfx=(()=>{
+  let ac=null,master=null,muted=false;
+  try{muted=localStorage.getItem('pf_mute')==='1'}catch(e){}
+  function init(){
+    if(!ac){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;ac=new AC();master=ac.createGain();master.gain.value=muted?0:0.8;master.connect(ac.destination)}
+    if(ac.state==='suspended')ac.resume().catch(()=>{});
+  }
+  function tone(f,dur,{type='sine',vol=.25,at=0,to=null}={}){
+    if(!ac)return;const t=ac.currentTime+at,o=ac.createOscillator(),g=ac.createGain();
+    o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+dur);
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g).connect(master);o.start(t);o.stop(t+dur+0.05);
+  }
+  function noise(dur,{vol=.4,f0=2000,f1=200,type='lowpass',at=0,q=1}={}){
+    if(!ac)return;const t=ac.currentTime+at,n=Math.max(1,Math.floor(ac.sampleRate*dur)),buf=ac.createBuffer(1,n,ac.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=Math.random()*2-1;
+    const s=ac.createBufferSource();s.buffer=buf;const fl=ac.createBiquadFilter();fl.type=type;fl.Q.value=q;
+    fl.frequency.setValueAtTime(f0,t);fl.frequency.exponentialRampToValueAtTime(f1,t+dur);
+    const g=ac.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    s.connect(fl).connect(g).connect(master);s.start(t);
+  }
+  return{init,get muted(){return muted},
+    toggle(){muted=!muted;try{localStorage.setItem('pf_mute',muted?'1':'0')}catch(e){}if(master)master.gain.value=muted?0:0.8;return muted},
+    // string snap + kite whoosh away; pitch rises with combo
+    cut(c=1){noise(.05,{vol:.5,f0:8000,f1:3000,type:'highpass'});tone(1400+c*120,.08,{type:'triangle',vol:.15,to:500});noise(.5,{vol:.2,f0:1800,f1:300,type:'bandpass',q:1.5,at:.03})},
+    start(){[392,523,659,784].forEach((f,i)=>tone(f,.16,{type:'triangle',vol:.2,at:i*.08}))}
+  };
+})();
+function setMute(m){$('bMute').textContent=m?'Sound: off (M)':'Sound: on (M)'}
+setMute(sfx.muted);
+$('bMute').onclick=()=>{sfx.init();setMute(sfx.toggle())};
+addEventListener('pointerdown',()=>sfx.init());
+
+// ---------- input: gyro over Web Serial, mouse fallback ----------
+const gyro={roll:0,pitch:0,last:0,r0:0,p0:0};
+const mouse={x:0,y:0,last:0};
+async function connect(){
+  sfx.init();
+  if(!('serial' in navigator)){$('status').textContent='No Web Serial here. Open this page in Google Chrome.';return}
+  try{
+    const port=await navigator.serial.requestPort();
+    await port.open({baudRate:115200});
+    $('status').textContent='Connected ✓ Keep the board still for 2 s, then press Set centre.';
+    $('bConnect').textContent='Connected ✓';
+    const dec=new TextDecoderStream();port.readable.pipeTo(dec.writable).catch(()=>{});
+    const rd=dec.readable.getReader();let buf='',first=true;
+    for(;;){
+      const {value,done}=await rd.read();if(done)break;buf+=value;let i;
+      while((i=buf.indexOf('\n'))>=0){
+        const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+        if(line[0]==='#'){$('status').textContent='Sensor: '+line.slice(1).trim()+' ('+new Date().toLocaleTimeString()+')';continue}
+        const p=line.split(',');
+        if(p.length!==3)continue;const r=parseFloat(p[0]),q=parseFloat(p[1]);if(isNaN(r)||isNaN(q))continue;
+        gyro.roll=r;gyro.pitch=q;gyro.last=performance.now();
+        if(first){first=false;setTimeout(center,2500)}
+      }
+    }
+  }catch(err){$('status').textContent='Could not connect: '+err.message+' (close other game tabs using the port)'}
+}
+function center(){gyro.r0=gyro.roll;gyro.p0=gyro.pitch;$('status').textContent='Centre set ✓ Tilt to fly.'}
+$('bConnect').onclick=connect;$('bCenter').onclick=center;
+$('sens').oninput=()=>{$('sensV').textContent=$('sens').value+'°'};
+cv.addEventListener('pointermove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;mouse.last=performance.now()});
+addEventListener('keydown',e=>{sfx.init();if(e.code==='KeyM')setMute(sfx.toggle());if(e.code==='KeyC')center();if(e.code==='Space'&&G.mode!=='play'){e.preventDefault();startGame()}});
+
+const SKY_BOT=()=>H*0.8;  // kites stay above the rooftops
+function kiteTarget(){
+  const now=performance.now();
+  if(now-mouse.last<800||now-gyro.last>500)return{x:mouse.x||W/2,y:Math.min(mouse.y||H*0.4,SKY_BOT())};
+  const rng=+$('sens').value;
+  let dx=(gyro.roll-gyro.r0)/rng,dy=(gyro.pitch-gyro.p0)/rng;
+  if($('invX').checked)dx=-dx;if($('invY').checked)dy=-dy;
+  dx=Math.max(-1,Math.min(1,dx));dy=Math.max(-1,Math.min(1,dy));
+  const top=H*0.08,bot=SKY_BOT();
+  return{x:W/2+dx*W*0.46,y:(top+bot)/2+dy*(bot-top)/2};
+}
+
+// ---------- layout + background: sky, sun, Chennai rooftops ----------
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);S=Math.max(0.7,Math.min(W,H)/800);
+  bg=document.createElement('canvas');bg.width=W*DPR;bg.height=H*DPR;const b=bg.getContext('2d');b.scale(DPR,DPR);
+  const g=b.createLinearGradient(0,0,0,H);g.addColorStop(0,'#3a9bd9');g.addColorStop(0.65,'#9fd9ee');g.addColorStop(1,'#ffe3b3');b.fillStyle=g;b.fillRect(0,0,W,H);
+  b.fillStyle='#fff3c4';b.beginPath();b.arc(W*0.82,H*0.2,60*S,0,7);b.fill();b.fillStyle='#fff3c455';b.beginPath();b.arc(W*0.82,H*0.2,95*S,0,7);b.fill();
+  // rooftops
+  let x=0,k=0;const cols=['#f4a6a6','#f7d488','#a8d8b9','#b5c7f2','#f2b8d9','#f6c89f'];
+  while(x<W){const w=(70+((k*37)%60))*S,h=H*(0.1+((k*53)%9)/60);b.fillStyle=cols[k%cols.length];b.fillRect(x,H-h,w+1,h);
+    b.fillStyle='#00000018';b.fillRect(x,H-h,w+1,6*S);b.fillStyle='#ffffff55';
+    for(let wy=H-h+16*S;wy<H-10*S;wy+=22*S)for(let wx=x+10*S;wx<x+w-14*S;wx+=20*S)b.fillRect(wx,wy,9*S,11*S);
+    if(k%4===1){b.fillStyle='#555';b.fillRect(x+w*0.7,H-h-26*S,3*S,26*S);b.fillRect(x+w*0.55,H-h-26*S,w*0.35,3*S)}
+    x+=w;k++}
+}
+addEventListener('resize',resize);resize();
+const clouds=Array.from({length:6},(_,i)=>({x:Math.random(),y:0.06+Math.random()*0.4,s:0.6+Math.random()*0.8,v:0.004+Math.random()*0.008}));
+
+// ---------- kite drawing ----------
+const PAL=[['#e63946','#ffd166'],['#06d6a0','#118ab2'],['#ffb703','#fb8500'],['#8338ec','#ff006e'],['#3a86ff','#ffbe0b'],['#2a9d8f','#e9c46a']];
+function drawKite(x,y,ang,sz,c,glow){
+  ctx.save();ctx.translate(x,y);ctx.rotate(ang);
+  if(glow){ctx.shadowColor='#ff2d2d';ctx.shadowBlur=22}
+  const w=sz*0.75,h=sz;
+  ctx.fillStyle=c[0];ctx.beginPath();ctx.moveTo(0,-h);ctx.lineTo(w,0);ctx.lineTo(0,h*0.9);ctx.closePath();ctx.fill();
+  ctx.fillStyle=c[1];ctx.beginPath();ctx.moveTo(0,-h);ctx.lineTo(-w,0);ctx.lineTo(0,h*0.9);ctx.closePath();ctx.fill();
+  ctx.shadowBlur=0;ctx.strokeStyle='#5b3a1a';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-h);ctx.lineTo(0,h*0.9);ctx.moveTo(-w,0);ctx.quadraticCurveTo(0,-h*0.35,w,0);ctx.stroke();
+  ctx.restore();
+}
+function drawTail(pts,c){
+  if(pts.length<2)return;ctx.strokeStyle='#ffffffaa';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);pts.forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke();
+  pts.forEach((p,i)=>{if(i%3)return;ctx.fillStyle=c[i%2];ctx.beginPath();ctx.ellipse(p.x,p.y,7*S,3.5*S,0.6,0,7);ctx.fill()});
+}
+function drawString(ox,oy,x,y,col,wid){
+  ctx.strokeStyle=col;ctx.lineWidth=wid;ctx.beginPath();ctx.moveTo(ox,oy);ctx.quadraticCurveTo((ox+x)/2+30*S,(oy+y)/2+40*S,x,y);ctx.stroke();
+}
+function segX(a,b,c,d){  // do segments ab and cd cross?
+  const r=(p,q,s)=>(q.x-p.x)*(s.y-p.y)-(q.y-p.y)*(s.x-p.x);
+  const d1=r(c,d,a),d2=r(c,d,b),d3=r(a,b,c),d4=r(a,b,d);
+  return((d1>0)!==(d2>0))&&((d3>0)!==(d4>0));
+}
+
+// ---------- game state ----------
+const G={mode:'menu',score:0,best:0,lives:3,t:0,spawn:1,lastCut:-9,combo:0,flash:0,dwell:0,overT:0,inv:0};
+try{G.best=+localStorage.getItem('pf_best')||0}catch(e){}
+const me={x:W/2,y:H*0.4,px:W/2,py:H*0.4,tail:[],ang:0,fall:null};
+let foes=[],pops=[],bits=[];
+const RING=()=>62*S,ringY=()=>H*0.5;
+const origin=()=>({x:W/2,y:H+4});
+
+function startGame(){sfx.init();sfx.start();Object.assign(G,{mode:'play',score:0,lives:3,t:0,spawn:1,combo:0,dwell:0,inv:1.5});foes=[];pops=[];bits=[];me.fall=null;$('panel').hidden=true}
+function gameOver(){G.mode='over';G.overT=0;G.dwell=0;if(G.score>G.best){G.best=G.score;try{localStorage.setItem('pf_best',G.best)}catch(e){}}$('panel').hidden=false}
+
+function spawn(){
+  const left=Math.random()<0.5,att=Math.random()<Math.min(0.4,0.12+G.t*0.004);
+  const y=H*(0.1+Math.random()*0.55);
+  foes.push({x:left?-40:W+40,y,px:0,py:0,vx:(left?1:-1)*(50+Math.random()*50+G.t*0.8)*S,ph:Math.random()*7,
+    ox:Math.random()*W,c:PAL[Math.random()*PAL.length|0],att,cut:0,sz:(26+Math.random()*10)*S,tail:[]});
+}
+function loseKite(){
+  G.lives--;G.flash=0.4;G.inv=1.6;G.combo=0;me.fall={x:me.x,y:me.y,vy:0,rot:0};
+  pops.push({x:me.x,y:me.y-40,txt:'Your string got cut!',c:'#ff6b6b',life:1.2});
+  if(G.lives<=0)gameOver();
+}
+
+// ---------- loop ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  const tg=kiteTarget();me.px=me.x;me.py=me.y;
+  me.x+=(tg.x-me.x)*Math.min(1,dt*14);me.y+=(tg.y-me.y)*Math.min(1,dt*14);
+  me.ang+=(Math.max(-0.6,Math.min(0.6,(me.x-me.px)/Math.max(dt,1e-3)/900))-me.ang)*Math.min(1,dt*8);
+  me.tail.unshift({x:me.x,y:me.y+30*S});me.tail.forEach((p,i)=>{p.y+=dt*60;p.x+=Math.sin(now/300+i)*0.6});if(me.tail.length>14)me.tail.pop();
+  clouds.forEach(c=>{c.x+=c.v*dt;if(c.x>1.2)c.x=-0.2});
+  const live=performance.now()-gyro.last<500;
+  $('live').textContent=live?`roll ${(gyro.roll-gyro.r0).toFixed(1)} · pitch ${(gyro.pitch-gyro.p0).toFixed(1)}`:'roll – · pitch –';
+
+  if(G.mode==='play'){
+    G.t+=dt;G.spawn-=dt;G.inv=Math.max(0,G.inv-dt);
+    if(G.spawn<=0){spawn();G.spawn=Math.max(0.55,1.7-G.t*0.012)}
+    const o=origin(),A={x:me.px,y:me.py},B={x:me.x,y:me.y};
+    for(let i=foes.length-1;i>=0;i--){
+      const f=foes[i];f.px=f.x;f.py=f.y;
+      if(f.cut){f.cut+=dt;f.vy=(f.vy||0)+120*dt;f.x+=f.vx*0.4*dt;f.y+=f.vy*dt;f.rot=(f.rot||0)+dt*3;if(f.y>H+60)foes.splice(i,1);continue}
+      if(f.att){  // attacker: dives at the middle of your string
+        const tx=o.x+(me.x-o.x)*0.55,ty=o.y+(me.y-o.y)*0.55,dx=tx-f.x,dy=ty-f.y,d=Math.hypot(dx,dy)||1,sp=(70+G.t*1.1)*S;
+        f.x+=dx/d*sp*dt;f.y+=dy/d*sp*dt;f.y=Math.min(f.y,SKY_BOT());
+      }else{f.x+=f.vx*dt;f.y+=Math.sin(now/600+f.ph)*25*S*dt}
+      f.tail.unshift({x:f.x,y:f.y+f.sz});f.tail.forEach(p=>p.y+=dt*50);if(f.tail.length>10)f.tail.pop();
+      if(f.x<-80||f.x>W+80){foes.splice(i,1);continue}
+      // you cut it: your kite swoops across its string
+      if(!me.fall&&segX(A,B,{x:f.ox,y:H+4},{x:f.x,y:f.y})){
+        f.cut=0.001;f.vy=-30;G.combo=G.t-G.lastCut<1.2?G.combo+1:1;G.lastCut=G.t;
+        const pts=(f.att?3:1)*G.combo;G.score+=pts;sfx.cut(G.combo);
+        pops.push({x:f.x,y:f.y-30,txt:(f.att?'BIG CUT! ':'CUT! ')+'+'+pts+(G.combo>1?'  x'+G.combo:''),c:f.att?'#ff4d6d':'#ffd166',life:1});
+        for(let k=0;k<14;k++){const a=Math.random()*7,s=60+Math.random()*180;bits.push({x:f.x,y:f.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,c:f.c[k%2],life:.8})}
+        continue;
+      }
+      // an attacker crosses your string
+      if(f.att&&!me.fall&&G.inv<=0&&segX({x:f.px,y:f.py},{x:f.x,y:f.y},o,B)){f.att=false;f.vx=(f.x<W/2?-1:1)*90*S;loseKite();if(G.mode!=='play')break}
+    }
+    if(me.fall){me.fall.vy+=200*dt;me.fall.y+=me.fall.vy*dt;me.fall.rot+=dt*4;if(me.fall.y>H+80)me.fall=null}
+  }else{
+    G.overT+=dt;
+    if(Math.hypot(me.x-W/2,me.y-ringY())<RING()){G.dwell+=dt;if(G.dwell>=1.1&&(G.mode==='menu'||G.overT>1))startGame()}else G.dwell=Math.max(0,G.dwell-dt*2);
+  }
+  bits.forEach(p=>{p.vy+=200*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt});bits=bits.filter(p=>p.life>0);
+  pops.forEach(p=>{p.y-=40*dt;p.life-=dt});pops=pops.filter(p=>p.life>0);
+  G.flash=Math.max(0,G.flash-dt);
+  draw(now);requestAnimationFrame(frame);
+}
+
+function draw(now){
+  ctx.drawImage(bg,0,0,W,H);
+  ctx.fillStyle='#ffffffcc';clouds.forEach(c=>{const x=c.x*W,y=c.y*H,s=c.s*40*S;ctx.beginPath();ctx.arc(x,y,s,0,7);ctx.arc(x+s,y+s*0.2,s*0.8,0,7);ctx.arc(x-s,y+s*0.25,s*0.7,0,7);ctx.fill()});
+  // enemy strings + kites
+  foes.forEach(f=>{
+    if(f.cut){ctx.globalAlpha=Math.max(0,1-f.cut);drawString(f.ox,H+4,f.ox+(f.x-f.ox)*0.3,H-(H-f.y)*0.3+f.cut*200,'#5559',1);ctx.globalAlpha=1;
+      drawKite(f.x,f.y,f.rot,f.sz,f.c,false);return}
+    drawString(f.ox,H+4,f.x,f.y,f.att?'#c1121fcc':'#4448',f.att?2:1.2);drawTail(f.tail,f.c);
+    drawKite(f.x,f.y,Math.sin(now/400+f.ph)*0.2,f.sz,f.c,f.att);
+  });
+  // your kite
+  const o=origin();
+  if(me.fall){ctx.globalAlpha=0.7;drawKite(me.fall.x,me.fall.y,me.fall.rot,30*S,PAL[0],false);ctx.globalAlpha=1}
+  if(!me.fall||G.mode!=='play'){
+    const blink=G.inv>0&&G.mode==='play'&&Math.floor(now/120)%2;
+    ctx.globalAlpha=blink?0.35:1;
+    drawString(o.x,o.y,me.x,me.y,'#fff',2.2);drawTail(me.tail,PAL[0]);drawKite(me.x,me.y,me.ang,32*S,PAL[0],false);
+    ctx.globalAlpha=1;
+  }
+  bits.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life);ctx.fillStyle=p.c;ctx.fillRect(p.x,p.y,5,9)});ctx.globalAlpha=1;
+  pops.forEach(p=>{ctx.globalAlpha=Math.min(1,p.life*2);ctx.font='800 26px "Baloo Thambi 2",sans-serif';ctx.textAlign='center';ctx.lineWidth=5;ctx.strokeStyle='#0007';ctx.strokeText(p.txt,p.x,p.y);ctx.fillStyle=p.c;ctx.fillText(p.txt,p.x,p.y)});ctx.globalAlpha=1;
+  if(G.flash>0){ctx.fillStyle=`rgba(255,40,40,${G.flash})`;ctx.fillRect(0,0,W,H)}
+  // HUD
+  ctx.textAlign='left';
+  if(G.mode==='play'){ctx.fillStyle='#fff';ctx.font='800 54px "Baloo Thambi 2",sans-serif';ctx.lineWidth=6;ctx.strokeStyle='#0b2a3a66';ctx.strokeText(G.score,24,64);ctx.fillText(G.score,24,64);
+    ctx.font='600 18px "Baloo Thambi 2",sans-serif';ctx.fillText('Best '+G.best,26,90);
+    for(let i=0;i<3;i++){ctx.globalAlpha=i<G.lives?1:0.25;drawKite(W-36-i*44,40,0,16,PAL[0],false)}ctx.globalAlpha=1;return}
+  ctx.textAlign='center';const big=Math.min(96,W*0.12);ctx.lineWidth=8;ctx.strokeStyle='#0b2a3a55';
+  if(G.mode==='menu'){ctx.fillStyle='#fff';ctx.font=`800 ${big}px "Baloo Thambi 2",sans-serif`;ctx.strokeText('Pattam Fight',W/2,H*0.22);ctx.fillText('Pattam Fight',W/2,H*0.22);
+    ctx.font=`800 ${big*0.42}px "Baloo Thambi 2",sans-serif`;ctx.fillStyle='#ffd166';ctx.fillText('பட்டம் சண்டை',W/2,H*0.22+big*0.6);
+    ctx.font='600 20px "Baloo Thambi 2",sans-serif';ctx.fillStyle='#0b2a3a';ctx.fillText('Tilt to fly · cross their strings to cut · watch out for red kites',W/2,H*0.22+big*1.0)}
+  else{ctx.fillStyle='#fff';ctx.font=`800 ${big*0.55}px "Baloo Thambi 2",sans-serif`;ctx.fillText('Game over',W/2,H*0.18);
+    ctx.fillStyle='#ffd166';ctx.font=`800 ${big*1.2}px "Baloo Thambi 2",sans-serif`;ctx.strokeText(G.score,W/2,H*0.18+big*1.1);ctx.fillText(G.score,W/2,H*0.18+big*1.1);
+    ctx.fillStyle='#0b2a3a';ctx.font='600 22px "Baloo Thambi 2",sans-serif';ctx.fillText(G.score>=G.best&&G.score>0?'New best!':'Best '+G.best,W/2,H*0.18+big*1.5)}
+  const y=ringY(),R=RING();ctx.fillStyle='#ffffff33';ctx.beginPath();ctx.arc(W/2,y,R,0,7);ctx.fill();
+  ctx.strokeStyle='#ffffff99';ctx.lineWidth=4;ctx.beginPath();ctx.arc(W/2,y,R,0,7);ctx.stroke();
+  ctx.strokeStyle='#ffc93c';ctx.lineWidth=8;ctx.beginPath();ctx.arc(W/2,y,R,-Math.PI/2,-Math.PI/2+Math.min(1,G.dwell/1.1)*Math.PI*2);ctx.stroke();
+  ctx.fillStyle='#0b2a3a';ctx.font='800 20px "Baloo Thambi 2",sans-serif';ctx.fillText(G.mode==='menu'?'START':'AGAIN',W/2,y+R+28);
+  ctx.font='600 15px "Baloo Thambi 2",sans-serif';ctx.fillText('fly your kite into the circle · or press Space',W/2,y+R+48);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 600" font-family="Helvetica,Arial,sans-serif">
+  <rect width="760" height="600" fill="#f6f7f9"/>
+  <text x="380" y="34" text-anchor="middle" font-size="22" font-weight="bold" fill="#222">MPU6050 (GY-521) → ESP32: 4 wires, all on the ESP32's left side</text>
+  <!-- ESP32 -->
+  <rect x="60" y="60" width="230" height="430" rx="10" fill="#1d1d1f"/>
+  <rect x="135" y="455" width="80" height="45" rx="4" fill="#9aa0a6"/>
+  <text x="175" y="482" text-anchor="middle" font-size="13" fill="#222">USB</text>
+  <text x="175" y="250" text-anchor="middle" font-size="22" font-weight="bold" fill="#fff">ESP32</text>
+  <text x="175" y="275" text-anchor="middle" font-size="13" fill="#bbb">USB pointing at you</text>
+  <g font-size="14" fill="#fff">
+    <text x="78" y="90">EN</text><text x="78" y="115">VP</text><text x="78" y="140">VN</text><text x="78" y="165">D34</text><text x="78" y="190">D35</text><text x="78" y="215">D32</text><text x="78" y="240">D33</text>
+    <text x="78" y="265" fill="#ff6b6b" font-weight="bold">D25</text><text x="78" y="290" fill="#ffd43b" font-weight="bold">D26</text><text x="78" y="315" fill="#74c0fc" font-weight="bold">D27</text>
+    <text x="78" y="340">D14</text><text x="78" y="365">D12</text><text x="78" y="390">D13</text><text x="78" y="415" fill="#adb5bd" font-weight="bold">GND</text><text x="78" y="440" fill="#ff8787">VIN ✗</text>
+  </g>
+  <g fill="#c9a227"><circle cx="64" cy="86" r="4"/><circle cx="64" cy="261" r="5"/><circle cx="64" cy="286" r="5"/><circle cx="64" cy="311" r="5"/><circle cx="64" cy="411" r="5"/></g>
+  <!-- sensor -->
+  <rect x="520" y="150" width="190" height="250" rx="8" fill="#1f3fa8"/>
+  <rect x="585" y="225" width="60" height="60" fill="#111"/>
+  <text x="615" y="320" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">MPU-6050</text>
+  <g font-size="14" fill="#fff" text-anchor="end">
+    <text x="690" y="180" fill="#ff6b6b" font-weight="bold">VCC</text><text x="690" y="205" fill="#adb5bd" font-weight="bold">GND</text><text x="690" y="230" fill="#ffd43b" font-weight="bold">SCL</text><text x="690" y="255" fill="#74c0fc" font-weight="bold">SDA</text>
+    <text x="690" y="280" opacity=".55">XDA</text><text x="690" y="305" opacity=".55">XCL</text><text x="690" y="330" opacity=".55">AD0</text><text x="690" y="355" opacity=".55">INT</text>
+  </g>
+  <g fill="#c9a227"><circle cx="525" cy="176" r="5"/><circle cx="525" cy="201" r="5"/><circle cx="525" cy="226" r="5"/><circle cx="525" cy="251" r="5"/></g>
+  <!-- wires -->
+  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="64,261 20,261 20,585 470,585 470,176 525,176" stroke="#e03131"/>
+    <polyline points="64,286 30,286 30,570 485,570 485,226 525,226" stroke="#f2c200"/>
+    <polyline points="64,311 40,311 40,555 500,555 500,251 525,251" stroke="#1c7ed6"/>
+    <polyline points="64,411 50,411 50,540 455,540 455,201 525,201" stroke="#343a40"/>
+  </g>
+  <g font-size="14" fill="#222" transform="translate(0,-60)">
+    <text x="330" y="130" font-weight="bold">Wires</text>
+    <text x="330" y="152" fill="#e03131">● Red: VCC → D25 (code powers it)</text>
+    <text x="330" y="172" fill="#343a40">● Black: GND → GND</text>
+    <text x="330" y="192" fill="#b38f00">● Yellow: SCL → D26</text>
+    <text x="330" y="212" fill="#1c7ed6">● Blue: SDA → D27</text>
+    <text x="330" y="236" fill="#666">Other 4 pins: empty</text>
+  </g>
+</svg>
